@@ -1,0 +1,71 @@
+name: ci
+
+on:
+  push:
+    branches: [main, ci-1]
+    tags: ["v*"]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  BUILD_VERSION: ${{ vars.BUILD_VERSION }}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Проверить синтаксис
+        run: python -m compileall -q app tests
+      - name: Установить зависимости и собрать svc.pyz
+        run: |
+          pip install -r requirements.txt --target build
+          cp -r app build/
+          mkdir dist
+          python -m zipapp build -m app.server:main -o dist/svc.pyz
+          cp -r tests dist/
+          echo "Версия сборки: $BUILD_VERSION"
+          sha256sum dist/svc.pyz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: build-artifact
+          path: dist
+          if-no-files-found: error
+
+  test:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: build-artifact
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Прогнать тесты на собранном файле
+        run: |
+          sha256sum svc.pyz
+          python tests/test_notes.py
+
+  publish:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: build-artifact
+      - uses: actions/upload-artifact@v4
+        with:
+          name: svc-${{ env.BUILD_VERSION }}
+          path: svc.pyz
+          if-no-files-found: error
